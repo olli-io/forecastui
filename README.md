@@ -61,13 +61,14 @@ theme = "gruvbox-material"
 fg     = "#d5c4a1"   # labels
 grey   = "#7c6f64"   # axes, grid, headings
 dim    = "#504945"   # probability of precipitation, cursor frame, selection
-purple = "#d3869b"   # coldest temperatures, moonlit hours
-aqua   = "#89b482"   # cold, snow
+purple = "#d3869b"   # below -10 °C, moonlit hours
+ice    = "#a5c4d4"   # 0 to -5 °C
+aqua   = "#89b482"   # snow
 green  = "#a9b665"
 yellow = "#d8a657"   # active tab, keys, clear sky
 orange = "#e78a4e"
 red    = "#ea6962"   # hottest temperatures, gales, thunder
-blue   = "#7daea3"   # rain
+blue   = "#7daea3"   # rain, -5 to -10 °C
 ```
 
 A colour is a hex value (`"#d5c4a1"`, `"#fff"`), a 0-255 palette index

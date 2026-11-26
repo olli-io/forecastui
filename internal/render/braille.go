@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/olli-io/forecastui/internal/fmi"
 )
 
 // Colour names a palette slot. The render package never emits escape codes;
@@ -21,8 +22,9 @@ const (
 	Yellow
 	Orange
 	Red
-	Blue // rain
+	Blue // rain, and the cold end of the temperature ramp
 	Dim  // faint accent, e.g. probability of precipitation
+	Ice  // just below freezing
 )
 
 // Span is a run of text sharing one colour.
@@ -92,8 +94,49 @@ func cell(dots, row, cellH int) rune {
 	return bits
 }
 
-// TempColour is the cold-to-hot ramp. The cold end runs purple → aqua, not
-// through blue, which is reserved for rain.
+// hang returns the braille bits for a bar `dots` long hanging from the top of
+// the cell `k` rows below its zero line.
+func hang(dots, k int) rune {
+	var bits rune
+	for s := 0; s < 4; s++ {
+		if 4*k+s < dots {
+			bits |= leftDots[s] | rightDots[s]
+		}
+	}
+	return bits
+}
+
+// zeroLine is the 0 °C axis across the chart, with the bars rising above it
+// and hanging below. A day divider meets it from whichever sides its tick
+// stands on.
+func zeroLine(cols []Column, lo, hi int, ends func(int) bool, up, down bool) Line {
+	divider := horiz
+	switch {
+	case up && down:
+		divider = tick
+	case up:
+		divider = dayEnd
+	case down:
+		divider = teeDown
+	}
+	var b strings.Builder
+	b.WriteString(Gutter("0°C"))
+	b.WriteString(teeL)
+	b.WriteString(horiz)
+	for i := lo; i < hi; i++ {
+		b.WriteString(strings.Repeat(horiz, 1+gapAfter(i == hi-1)))
+		if ends(i) {
+			b.WriteString(divider)
+		} else {
+			b.WriteString(horiz)
+		}
+	}
+	b.WriteString(teeR)
+	return Line{{b.String(), Grey}}
+}
+
+// TempColour is the cold-to-hot ramp: purple, blue and ice below zero, then
+// green, yellow, orange and red.
 func TempColour(v float64, ok bool) Colour {
 	if !ok {
 		return Grey
@@ -101,8 +144,10 @@ func TempColour(v float64, ok bool) Colour {
 	switch {
 	case v < -10:
 		return Purple
+	case v < -5:
+		return Blue
 	case v < 0:
-		return Aqua
+		return Ice
 	case v < 8:
 		return Green
 	case v < 16:
@@ -131,11 +176,17 @@ const (
 	tick    = "┼"
 	dayEnd  = "┴"
 	rCorner = "┘"
+	teeL    = "├"
+	teeR    = "┤"
+	teeDown = "┬"
 )
 
 // Chart draws the temperature bars for cols[Start:Start+Count]: the air
-// temperature, and beside it the apparent temperature in faint grey. The rule
-// and hour labels below them come from Axis.
+// temperature, and beside it the apparent temperature in faint grey. Bars
+// rise from the 0 °C line and hang from it; the chart is CellH rows of bars
+// and the zero line, which closes the box when nothing is below zero; when
+// something is, a blank row closes it instead. The
+// hour labels below come from Axis.
 func Chart(cols []Column, sc Scale, o Opts) []Line {
 	if o.CellH <= 0 {
 		o.CellH = 7
@@ -144,88 +195,112 @@ func Chart(cols []Column, sc Scale, o Opts) []Line {
 	if lo == hi {
 		return nil
 	}
-	dots := o.CellH * 4
+	// With no rule closing the box, a blank row stands under it instead, so
+	// the next panel does not run into the bars; it costs a row of bars.
+	cellH := o.CellH
+	if sc.Lo < 0 {
+		cellH = max(1, cellH-1)
+	}
+	above, below, unit := sc.split(cellH)
+	// The zero line's row. When nothing is below zero it is the rule closing
+	// the box, after every row of bars.
+	zeroRow := above
+	rows := above + 1 + below
 
-	// Where 0 °C falls on the dot grid. Only a reference line: it goes in the
-	// gaps and through cells no bar reaches, never over a bar.
-	zeroRow, zeroSub := -1, 0
-	if z := sc.pos(0, dots); z >= 0 && z <= float64(dots-1) {
-		idx := int(math.Round(z))
-		zeroRow, zeroSub = o.CellH-1-idx/4, 3-idx%4
-	}
-	zeroBits := func(row int) rune {
-		if row != zeroRow {
+	// barDots is a reading's bar length in dots, up from or down from the
+	// zero line. A reading that rounds to no dots draws no bar.
+	barDots := func(v fmi.Val) int {
+		if !v.OK {
 			return 0
 		}
-		return leftDots[zeroSub] | rightDots[zeroSub]
+		return int(math.Round(math.Abs(v.V) / unit))
+	}
+	// bits is a bar's braille cell at row r: rising from the zero line above
+	// it, hanging from it below.
+	bits := func(v fmi.Val, r int) rune {
+		n := barDots(v)
+		switch {
+		case n == 0:
+			return 0
+		case r < zeroRow && v.V > 0:
+			return cell(n, r, above)
+		case r > zeroRow && v.V < 0:
+			return hang(n, r-zeroRow-1)
+		}
+		return 0
 	}
 
-	tempDots := func(c Column) int {
-		if !c.Temp.OK {
-			return 0
+	// shade is the colour of a temperature bar's cell at row r. The bar is a
+	// gradient: each cell takes the colour of the temperature its filled dots
+	// stand for, so a cold bar runs ice, blue, purple away from the zero line.
+	shade := func(v fmi.Val, r int) Colour {
+		n := barDots(v)
+		lo := 4 * (above - 1 - r) // dots from the zero line to this cell
+		if r > zeroRow {
+			lo = 4 * (r - zeroRow - 1)
 		}
-		return max(1, int(math.Round(sc.pos(c.Temp.V, dots))))
-	}
-	feelsDots := func(c Column) int {
-		if !c.Feels.OK {
-			return 0
-		}
-		return max(1, int(math.Round(sc.pos(c.Feels.V, dots))))
+		mid := (float64(lo) + float64(min(lo+4, n))) / 2 * unit
+		return TempColour(math.Copysign(mid, v.V), v.OK)
 	}
 
 	// A day ends where the next begins; that column's gap becomes the divider.
 	// Testing the full slice keeps it visible at the right edge of the viewport.
 	ends := func(i int) bool { return i+1 < len(cols) && cols[i+1].NewDay }
+	// The day divider is a tick standing on the zero line: two rows on a side
+	// with no bars across it, one row each way when the bars go both ways.
+	reach := 2
+	if above > 0 && below > 0 {
+		reach = 1
+	}
+	tickAt := func(r int) bool {
+		d := r - zeroRow
+		return (d < 0 && -d <= min(reach, above)) || (d > 0 && d <= min(reach, below))
+	}
 
 	var out []Line
-	for r := 0; r < o.CellH; r++ {
+	for r := 0; r < rows; r++ {
+		if r == zeroRow {
+			if below == 0 {
+				out = append(out, Rule(cols, o, "0°C"))
+			} else {
+				out = append(out, zeroLine(cols, lo, hi, ends, tickAt(r-1), tickAt(r+1)))
+			}
+			continue
+		}
 		// Only the top of the scale is labelled here; the bottom belongs on the
-		// rule under the panel, where the bars actually stand. The panel's name
-		// hangs two blank rows below that, unless the zero line has claimed the
-		// row; a chart squeezed shorter than four cells goes unnamed.
+		// rule under the panel. The panel's name hangs two blank rows below
+		// that; a chart squeezed shorter than four rows goes unnamed.
 		label, labelCol := Gutter(""), Grey
 		switch {
 		case r == 0:
 			label = Gutter(fmt.Sprintf("%.1f°C", sc.Hi))
-		case r == zeroRow:
-			label = Gutter("0°C")
+		case r == rows-1:
+			// With no rule under the box, the bottom of the scale is
+			// labelled on its last row.
+			label = Gutter(fmt.Sprintf("%.1f°C", sc.Lo))
 		case r == 3:
 			label, labelCol = Gutter("temp "), Dim
 		}
-		axis := vert
-		if r == zeroRow {
-			axis = tick
-		}
-		// The blank column after the axis, carrying the zero line across it.
-		z := zeroBits(r)
-		pad := " "
-		if z != 0 {
-			pad = string(brailleBase + z)
-		}
-		line := Line{{label, labelCol}, {axis + pad, Grey}}
+		line := Line{{label, labelCol}, {vert + " ", Grey}}
 		for i := lo; i < hi; i++ {
 			c := cols[i]
 			for _, bar := range [2]struct {
 				bits rune
 				col  Colour
 			}{
-				{cell(tempDots(c), r, o.CellH), TempColour(c.Temp.V, c.Temp.OK)},
-				{cell(feelsDots(c), r, o.CellH), Dim},
+				{bits(c.Temp, r), shade(c.Temp, r)},
+				{bits(c.Feels, r), Dim},
 			} {
 				if bar.bits != 0 {
 					line = append(line, Span{string(brailleBase + bar.bits), bar.col})
 				} else {
-					line = append(line, Span{string(rune(brailleBase + z)), Grey})
+					line = append(line, Span{string(rune(brailleBase)), Grey})
 				}
 			}
-			// The day divider is a two-row tick, not a full wall.
 			g := gapAfter(i == hi-1)
-			switch {
-			case ends(i) && r >= o.CellH-2:
+			if ends(i) && tickAt(r) {
 				line = append(line, Span{strings.Repeat(" ", g-1) + vert, Grey})
-			case z != 0:
-				line = append(line, Span{strings.Repeat(string(rune(brailleBase+z)), g), Grey})
-			default:
+			} else {
 				line = append(line, Span{strings.Repeat(" ", g), Grey})
 			}
 		}
@@ -234,6 +309,9 @@ func Chart(cols []Column, sc Scale, o Opts) []Line {
 		out = append(out, line)
 	}
 
+	if below > 0 {
+		out = append(out, Line{{"", Grey}})
+	}
 	return out
 }
 
@@ -305,28 +383,37 @@ func TempLabels(cols []Column, o Opts) Line {
 	if lo == hi {
 		return nil
 	}
-	line := Line{rowLabel("temp")}
+	// A reading stands under its bar. One too wide for the bar's two cells,
+	// such as "-12", starts one column left, in the gap where the cursor
+	// frame's left wall stands, so it fits the frame: the minus in place of
+	// the wall.
+	name := rowLabel("temp")
+	line := Line{{name.Text[:len(name.Text)-1], name.Colour}}
 	for i := lo; i < hi; i++ {
 		c := cols[i]
 		if !c.Temp.OK {
 			line = append(line, Span{strings.Repeat(" ", Step), Grey})
 			continue
 		}
+		// Only a reading too wide for the bar's two cells moves left.
+		v := " " + fmt.Sprintf("%.0f", c.Temp.V)
+		if len(v) > 3 {
+			v = v[1:]
+		}
 		line = append(line, Span{
-			fmt.Sprintf("%-*.0f", Step, c.Temp.V),
+			fmt.Sprintf("%-*s", Step, v),
 			TempColour(c.Temp.V, true),
 		})
 	}
 	return line
 }
 
-// Axis closes a lone chart: rule, hour labels, temperatures.
+// Axis closes a lone chart: hour labels, temperatures.
 func Axis(cols []Column, sc Scale, o Opts) []Line {
-	rule := Rule(cols, o, fmt.Sprintf("%.1f°", sc.Lo))
-	if rule == nil {
+	if lo, hi := window(len(cols), o.Start, o.Count); lo == hi {
 		return nil
 	}
-	return append(append([]Line{rule}, HourLabels(cols, o)...), TempLabels(cols, o))
+	return append(HourLabels(cols, o), TempLabels(cols, o))
 }
 
 // labelRow lays text under each column. Labels may spill into the following

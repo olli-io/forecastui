@@ -62,7 +62,7 @@ func detail(cols []render.Column, o render.Opts, drawn, width int, nerd bool) []
 
 	// The brightest frame on screen: it is the one thing that changes as the
 	// cursor moves, so it reads first.
-	return boxedTop(cursorMark(o), line, drawn, width, render.FG)
+	return boxedTop(cursorMark(o), line, drawn, width, render.FG, true)
 }
 
 func (a *App) detail() []render.Line {
@@ -137,8 +137,8 @@ func slot(width int, s string) string {
 // closing on the chart's right wall. cols is how many columns the chart draws,
 // not how many the terminal would hold, or the box would reach past it. top is
 // set into the frame's top edge; the line is folded when the terminal is
-// too narrow.
-func boxedTop(top, l render.Line, cols, width int, frame render.Colour) []render.Line {
+// too narrow. centred puts each row in the middle of the box, not at its left.
+func boxedTop(top, l render.Line, cols, width int, frame render.Colour, centred bool) []render.Line {
 	indent := boxIndent
 	// The chart's right wall stands at AxisW + columns*Step - 1, and the
 	// frame's corner is indent + 1 + (inner + 2) columns along.
@@ -163,10 +163,15 @@ func boxedTop(top, l render.Line, cols, width int, frame render.Colour) []render
 
 	out := []render.Line{head}
 	for _, r := range rows {
-		row := render.Line{{Text: pad + "│ ", Colour: frame}}
+		free := inner - lipgloss.Width(r.Plain())
+		left := 0
+		if centred {
+			left = free / 2
+		}
+		row := render.Line{{Text: pad + "│ " + strings.Repeat(" ", left), Colour: frame}}
 		row = append(row, r...)
 		out = append(out, append(row, render.Span{
-			Text:   strings.Repeat(" ", inner-lipgloss.Width(r.Plain())) + " │",
+			Text:   strings.Repeat(" ", free-left) + " │",
 			Colour: frame,
 		}))
 	}

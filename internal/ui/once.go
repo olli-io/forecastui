@@ -61,14 +61,15 @@ func Once(place geo.Place, hours []fmi.Hour, span Span, width int, nerd bool) (s
 	// shortcut list.
 	drawn := min(n, len(cols))
 	lines := boxedTop(activeTab(span), headerText(place.Label(), cols, span.Slots),
-		drawn, width, render.Grey)
+		drawn, width, render.Grey, false)
 	lines = append(lines, blank())
 
 	// Everything the cursor frame runs through, as one block so the frame can
 	// be drawn down it in one pass.
 	zero := render.Rule(cols, o, "0")
-	stack := append([]render.Line{}, render.Chart(cols, sc, withHeight(o, chartCells))...)
-	stack = append(stack, render.Rule(cols, o, fmt.Sprintf("%.1f°C", sc.Lo)))
+	// The day names head the stack as well as standing under it.
+	stack := []render.Line{render.HourLabels(cols, o)[0]}
+	stack = append(stack, render.Chart(cols, sc, withHeight(o, chartCells))...)
 	// The rain panel is drawn whether or not it rains.
 	if rain := render.Rain(cols, sc, withHeight(o, panelCells)); rain != nil {
 		stack = append(stack, rain...)

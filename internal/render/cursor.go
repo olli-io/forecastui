@@ -13,12 +13,13 @@ var (
 )
 
 const (
-	gCross = '┼'
-	gTeeL  = '├'
-	gTeeR  = '┤'
-	gTopL  = '┌'
-	gTopR  = '┐'
-	gArrow = '▲'
+	gCross   = '┼'
+	gTeeL    = '├'
+	gTeeR    = '┤'
+	gTopL    = '┌'
+	gTeeDown = '┬'
+	gTopR    = '┐'
+	gArrow   = '▲'
 )
 
 // DownArrow points back up at the cursor column from a box below the chart.
@@ -57,6 +58,11 @@ func Cursor(lines []Line, cols []Column, o Opts) []Line {
 	for _, l := range lines {
 		rs, cs := explode(l, right+1)
 		for _, x := range [2]int{left, right} {
+			// A reading's minus sign stands where the wall would, and keeps
+			// its place.
+			if rs[x] == '-' {
+				continue
+			}
 			rs[x], cs[x] = wallOver(rs[x]), Dim
 		}
 		out = append(out, implode(rs, cs))
@@ -68,8 +74,10 @@ func Cursor(lines []Line, cols []Column, o Opts) []Line {
 // wallOver merges a vertical stroke with the glyph it lands on.
 func wallOver(old rune) rune {
 	switch old {
-	case gHoriz, gDayEnd, gTick:
+	case gHoriz, gDayEnd, gTick, gTeeDown:
 		return gCross
+	case gTeeR, gTeeL:
+		return old
 	case gCorner:
 		return gTeeL
 	case gRCorner:

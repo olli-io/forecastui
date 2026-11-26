@@ -131,7 +131,6 @@ func gFeels(h fmi.Hour) fmi.Val { return fmi.FeelsLike(h.Temp, h.Wind, h.Hum) }
 // whole forecast so scrolling sideways never makes the bars jump.
 type Scale struct {
 	Hi, Lo  float64 // observed temperature bounds, feels-like included
-	Floor   float64 // bottom of the temperature axis
 	RainMax float64
 	WindMax float64
 	Empty   bool // no known temperatures at all
@@ -165,12 +164,34 @@ func NewScale(cols []Column) Scale {
 	if s.Hi == s.Lo {
 		s.Hi = s.Lo + 1.0
 	}
-	// A margin below the coldest reading, so the lowest bar is a visible stub.
-	s.Floor = s.Lo - 0.10*(s.Hi-s.Lo) - 0.2
 	return s
 }
 
-// pos maps a temperature onto the dot grid.
-func (s Scale) pos(v float64, dots int) float64 {
-	return (v - s.Floor) / (s.Hi - s.Floor) * float64(dots)
+// split shares cellH rows of bars between the readings above 0 °C and those
+// below it. The zero line is one row more: between the two when the forecast
+// crosses zero, on top when it is all below, and the rule under the chart
+// when nothing is below zero. unit is the degrees one dot stands for, the
+// same on both sides.
+func (s Scale) split(cellH int) (above, below int, unit float64) {
+	switch {
+	case s.Lo >= 0:
+		above = cellH
+	case s.Hi <= 0:
+		below = cellH
+	default:
+		rows := max(2, cellH)
+		above = int(math.Round(float64(rows) * s.Hi / (s.Hi - s.Lo)))
+		above = min(max(1, above), rows-1)
+		below = rows - above
+	}
+	if above > 0 {
+		unit = math.Max(unit, math.Max(s.Hi, 0)/float64(4*above))
+	}
+	if below > 0 {
+		unit = math.Max(unit, -s.Lo/float64(4*below))
+	}
+	if unit == 0 {
+		unit = 1
+	}
+	return above, below, unit
 }

@@ -225,16 +225,27 @@ func TestDetailArrowSitsUnderTheCursors(t *testing.T) {
 	}
 }
 
-// The shortcut list stands two columns inside the boxes' own edge.
-func TestFooterLinesUpWithTheBoxes(t *testing.T) {
+// The shortcut list and the detail box's reading stand centred under the
+// boxes; a list too wide for the boxes starts at the left edge.
+func TestFooterCentredUnderTheBoxes(t *testing.T) {
 	for _, w := range []int{40, 60, 70, 92, 100, 160} {
 		a := newTestApp(t, w, 30, 48)
-		box := a.detail()[0].Plain()
-		foot := a.footer()
-		keys := strings.TrimLeft(stripANSI(foot), " ")
-		if got, want := lipglossWidth(stripANSI(foot))-lipglossWidth(keys),
-			column(box, "┌")+2; got != want {
-			t.Errorf("width %d: footer indented %d, boxes at %d\n%s", w, got, want, foot)
+		det := a.detail()
+		boxW := lipglossWidth(strings.TrimRight(det[0].Plain(), " "))
+		centred := func(what, line string, span int) {
+			text := strings.TrimSpace(line)
+			left := lipglossWidth(line) - lipglossWidth(strings.TrimLeft(line, " "))
+			want := max(0, (span-lipglossWidth(text))/2)
+			if left != want {
+				t.Errorf("width %d: %s indented %d, want %d\n%s", w, what, left, want, line)
+			}
+		}
+		centred("footer", strings.TrimRight(stripANSI(a.footer()), " "), boxW)
+		// The reading's own padding is part of the centred block.
+		inner := strings.TrimSuffix(strings.TrimPrefix(det[1].Plain(), "│ "), " │")
+		if l, r := len(inner)-len(strings.TrimLeft(inner, " ")),
+			len(inner)-len(strings.TrimRight(inner, " ")); l > r {
+			t.Errorf("width %d: detail reading leans right (%d left, %d right)\n%s", w, l, r, inner)
 		}
 	}
 }

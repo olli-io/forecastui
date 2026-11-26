@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func TestChartGolden(t *testing.T) {
 			cols := Columns(hours, tc.slots, turkuLat, turkuLon)
 			sc := NewScale(cols)
 			o := Opts{Count: Fits(tc.width), Slots: tc.slots, Cursor: -1}
-			lines := append(Chart(cols, sc, o), Rule(cols, o, fmt.Sprintf("%.1f°C", sc.Lo)))
+			lines := Chart(cols, sc, o)
 			rain := o
 			rain.CellH = 4
 			lines = append(lines, Rain(cols, sc, rain)...)
@@ -200,4 +201,62 @@ func contains(s, sub string) bool {
 		}
 		return false
 	})()
+}
+
+// Bars stand on the 0 °C line: warm ones rise above it, cold ones hang below
+// it, and a reading of 0.0 draws no bar at all.
+func TestChartZeroLine(t *testing.T) {
+	temps := []float64{4, 2, 0, -2, -4}
+	cols := make([]Column, len(temps))
+	for i, v := range temps {
+		cols[i] = Column{Temp: fmi.Val{V: v, OK: true}}
+	}
+	sc := NewScale(cols)
+	lines := Chart(cols, sc, Opts{Count: len(cols), CellH: 3, Cursor: -1})
+	if len(lines) != 4 {
+		t.Fatalf("got %d rows, want 4:\n%s", len(lines), Plain(lines))
+	}
+	// No rule closes the box; a blank row keeps the next panel off it.
+	if got := strings.TrimSpace(lines[3].Plain()); got != "" {
+		t.Errorf("last row is not blank: %q", got)
+	}
+	if got := lines[1].Plain(); !strings.HasPrefix(strings.TrimLeft(got, " "), "0°C├") {
+		t.Errorf("middle row is not the zero line: %q", got)
+	}
+	// Each column's temperature cell, one row at a time.
+	bar := func(r, i int) rune { return []rune(lines[r].Plain())[AxisW+i*Step] }
+	empty := rune(brailleBase)
+	for i, v := range temps {
+		up, down := bar(0, i) != empty, bar(2, i) != empty
+		if up != (v > 0) || down != (v < 0) {
+			t.Errorf("%.0f°C: bar above %v, below %v", v, up, down)
+		}
+	}
+}
+
+// A bar is a gradient: a cold one runs ice, blue, purple away from the zero
+// line, each cell coloured by the temperature it stands for.
+func TestChartGradient(t *testing.T) {
+	cols := []Column{
+		{Temp: fmi.Val{V: -12, OK: true}},
+		{Temp: fmi.Val{V: 2, OK: true}},
+	}
+	lines := Chart(cols, NewScale(cols), Opts{Count: len(cols), CellH: 7, Cursor: -1})
+	var got []Colour
+	for _, l := range lines {
+		x := 0
+		for _, sp := range l {
+			n := len([]rune(sp.Text))
+			if x <= AxisW && AxisW < x+n && sp.Colour != Grey {
+				if len(got) == 0 || got[len(got)-1] != sp.Colour {
+					got = append(got, sp.Colour)
+				}
+			}
+			x += n
+		}
+	}
+	want := []Colour{Ice, Blue, Purple}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("bar colours %v, want %v\n%s", got, want, Plain(lines))
+	}
 }

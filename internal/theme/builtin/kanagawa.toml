@@ -3,6 +3,7 @@ fg     = "#dcd7ba"
 grey   = "#727169"
 dim    = "#54546d"   # faint accent: probability of precipitation, cursor frame
 purple = "#957fb8"   # coldest temperatures
+ice    = "#b8c9ea"   # just below freezing
 aqua   = "#7aa89f"
 green  = "#98bb6c"
 yellow = "#e6c384"

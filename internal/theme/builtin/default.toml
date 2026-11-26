@@ -4,6 +4,7 @@ fg     = "default"        # the terminal's foreground
 grey   = "white"          # ANSI 7, light grey in most schemes
 dim    = "bright-black"   # ANSI 8, dark grey
 purple = "magenta"        # coldest temperatures
+ice    = "bright-cyan"   # just below freezing
 aqua   = "cyan"
 green  = "green"
 yellow = "yellow"

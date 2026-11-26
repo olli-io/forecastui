@@ -1,5 +1,5 @@
 // Package theme loads the colour palette from disk. A theme is a TOML file
-// naming the ten slots internal/render paints with; internal/ui maps them onto
+// naming the eleven slots internal/render paints with; internal/ui maps them onto
 // lipgloss.
 package theme
 
@@ -22,6 +22,7 @@ var slots = map[string]render.Colour{
 	"grey":   render.Grey,
 	"fg":     render.FG,
 	"purple": render.Purple,
+	"ice":    render.Ice,
 	"aqua":   render.Aqua,
 	"green":  render.Green,
 	"yellow": render.Yellow,

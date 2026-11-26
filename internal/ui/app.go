@@ -417,7 +417,6 @@ func (a *App) chartView() string {
 	// Temperature, rain and wind are boxes stacked on one time line, each
 	// closing with its own rule, so every panel is measured before any is
 	// appended.
-	rule := render.Rule(a.cols, opts, fmt.Sprintf("%.1f°C", a.scale.Lo))
 	zeroRule := render.Rule(a.cols, opts, "0")
 	hours := render.HourLabels(a.cols, opts)
 	temps := render.TempLabels(a.cols, opts)
@@ -426,7 +425,8 @@ func (a *App) chartView() string {
 	if a.cursor >= a.scroll && a.cursor < a.scroll+a.visible() {
 		frame = 2 // the cursor frame's own cap and foot
 	}
-	// What stands under the chart whatever else is dropped.
+	// What stands around the chart whatever else is dropped: the day row
+	// above it too. The chart's own zero line is counted with its bars, below.
 	fixed := 1 + len(hours) + 1 + frame
 	if rains != nil {
 		fixed++
@@ -435,12 +435,12 @@ func (a *App) chartView() string {
 	// The header box costs two rows more than a plain line. Below three cells
 	// a chart stops being one, so the frame gives way before the bars do.
 	hdr := a.header()
-	if a.height-len(hdr)-1-fixed < 3 {
+	if a.height-len(hdr)-1-fixed-1 < 3 {
 		hdr = []render.Line{a.headerLine()}
 	}
 	lines := append([]render.Line{}, hdr...)
-	lines = append(lines, a.keyLine())
-	budget := a.height - len(lines)
+	// One row is kept for the key line pinned to the foot.
+	budget := a.height - len(lines) - 1
 
 	// Panels are dropped from the bottom up on a short terminal, so the
 	// temperature chart always survives.
@@ -452,10 +452,10 @@ func (a *App) chartView() string {
 		chartH = chartShort
 	}
 	// The rain figures give way before the chart does; the bars still read.
-	if budget-fixed < chartH && rains != nil {
+	if budget-fixed-1 < chartH && rains != nil {
 		rains, fixed = nil, fixed-1
 	}
-	chartH = max(1, min(chartH, budget-fixed))
+	chartH = max(1, min(chartH, budget-fixed-1))
 	chart := render.Chart(a.cols, a.scale, withHeight(opts, chartH))
 	budget -= len(chart) + fixed
 
@@ -489,8 +489,12 @@ func (a *App) chartView() string {
 
 	// Everything the cursor frame runs through, as one block so the frame can
 	// be drawn down it in one pass.
-	stack := append([]render.Line{}, chart...)
-	stack = append(stack, rule)
+	// The day names head the stack as well as standing under it.
+	var stack []render.Line
+	if len(hours) > 0 {
+		stack = append(stack, hours[0])
+	}
+	stack = append(stack, chart...)
 	if rain != nil {
 		stack = append(stack, rain...)
 		stack = append(stack, zeroRule)
@@ -512,7 +516,7 @@ func (a *App) chartView() string {
 	lines = append(lines, render.Cursor(stack, a.cols, opts)...)
 	lines = append(lines, detail...)
 
-	return Paint(lines, true, a.width)
+	return Paint(lines, true, a.width) + "\n" + a.pad(len(lines)) + a.footer()
 }
 
 func withHeight(o render.Opts, h int) render.Opts {
@@ -547,7 +551,7 @@ func (a *App) statusOnly() string {
 
 // header is the place and span, boxed, with the ranges set into the top edge.
 func (a *App) header() []render.Line {
-	return boxedTop(rangeTabs(a.span), a.headerSpans(), a.drawn(), a.width, render.Grey)
+	return boxedTop(rangeTabs(a.span), a.headerSpans(), a.drawn(), a.width, render.Grey, false)
 }
 
 // headerLine is the same reading as a plain indented row, for a terminal too
@@ -690,18 +694,20 @@ func hintLine(hs []hint) render.Line {
 	return line
 }
 
-// keyLine is the shortcut list as a row of the body, hung under the header box
-// rather than at the foot of the screen.
+// keyLine is the shortcut list as one row, centred under the chart's boxes,
+// or on the screen when no chart is drawn.
 func (a *App) keyLine() render.Line {
 	keys := hintLine(a.footerHints())
-	// Indented like a caption under the box above; a terminal too narrow to
-	// spare the indent gives it up.
-	indent := min(keyIndent, max(0, a.width-lipgloss.Width(keys.Plain())))
+	span := a.width
+	if n := a.drawn(); n > 0 {
+		span = min(span, render.AxisW+n*render.Step)
+	}
+	indent := max(0, (span-lipgloss.Width(keys.Plain()))/2)
 	return append(render.Line{{Text: strings.Repeat(" ", indent), Colour: render.Grey}},
 		keys...)
 }
 
-// footer is the same list pinned to the bottom, for views with no header box.
+// footer is the key line pinned to the bottom of the screen.
 func (a *App) footer() string {
 	return Paint([]render.Line{a.keyLine()}, true, a.width)
 }
